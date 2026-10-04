@@ -1,0 +1,8 @@
+{
+  "name": "SBMA COMMAND ZONE",
+  "description": "SBMA COMMAND ZONE — AI-Powered Business Intelligence Command Center. Enterprise dark luxury command center featuring dual-layer deterministic analytics engine, semantic query planner, and SBMA AI Core.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
