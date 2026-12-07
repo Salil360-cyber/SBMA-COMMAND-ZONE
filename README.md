@@ -379,9 +379,9 @@ SBMA COMMAND ZONE serves as a demonstration of applied full-stack software and d
 
 ## 20. Author & Contact
 
-- **Author**: [Salil Gokhale](https://github.com/salilgokhale28)
-- **GitHub**: [https://github.com/salilgokhale28](https://github.com/salilgokhale28)
-- **LinkedIn**: [https://www.linkedin.com/in/salil-gokhale](https://www.linkedin.com/in/salil-gokhale)
+- **Author**: [Salil Gokhale](https://github.com/Salil360-cyber)
+- **GitHub**: [https://github.com/Salil360-cyber](https://github.com/Salil360-cyber)
+- **LinkedIn**: [https://www.linkedin.com/in/salil-gokhale-analytics](https://www.linkedin.com/in/salil-gokhale-analytics)
 - **Email**: `gokhalesalil28@gmail.com`
 - **License**: Apache-2.0
 
