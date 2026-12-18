@@ -1,6 +1,8 @@
 # SBMA COMMAND ZONE
 ### AI-POWERED BUSINESS INTELLIGENCE COMMAND CENTER
 
+> **How this was built:** with AI assistance. AI tools (such as Claude, ChatGPT or Gemini) helped with the code, formulas, data and documentation. Author: Salil Gokhale.
+
 SBMA COMMAND ZONE is an enterprise-grade business intelligence platform that combines an in-memory deterministic analytics engine with Gemini-powered contextual interpretation. 
 
 Unlike conventional conversational AI tools that attempt arithmetic calculations inside stochastic language models, SBMA COMMAND ZONE enforces a strict architectural boundary: **all mathematical calculations, filtering, and statistical aggregations are computed deterministically in TypeScript memory**, while Google's Gemini models are leveraged exclusively for narrative synthesis, executive summaries, and domain-grounded strategic recommendations.
@@ -354,15 +356,7 @@ flowchart LR
 
 ## 18. Screenshots & Visual Interface
 
-> Place verified UI screenshots in `/assets/screenshots/` to display previews in documentation.
-
-- **Executive Command Dashboard**: `![Command Dashboard](/assets/screenshots/01-command-dashboard.png)`
-- **Natural Language AI Analyst**: `![AI Analyst](/assets/screenshots/02-ai-analyst.png)`
-- **Data Intake & Sheet Selector**: `![Data Intake](/assets/screenshots/03-data-intake.png)`
-- **Data Quality & Outlier Audit**: `![Data Quality](/assets/screenshots/04-data-quality.png)`
-- **Exploration & Quantile Analysis**: `![Data Exploration](/assets/screenshots/05-data-exploration.png)`
-- **Executive Dossier & Export**: `![Reports](/assets/screenshots/06-reports.png)`
-- **System Health & Diagnostic Suite**: `![System Monitor](/assets/screenshots/07-system-monitor.png)`
+Screenshots will be added after the app is run and captured. To try the interface, follow the setup steps above.
 
 ---
 
