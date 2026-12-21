@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Fixed
+- **Install error**: updated the `esbuild` dev dependency from `^0.25.0` to `^0.28.0` so `npm install` runs cleanly with Vite 8 (previously it stopped with an `ERESOLVE` peer dependency conflict).
+
 ### Documentation
 - **Project Overview (`/docs/PROJECT_OVERVIEW.md`)**: Comprehensive product mission, user personas, problem statement on LLM arithmetic failure modes, and architectural pillars.
 - **System Architecture (`/docs/SYSTEM_ARCHITECTURE.md`)**: Multi-layer software topology, runtime environment, data lifecycle, and security boundaries.
