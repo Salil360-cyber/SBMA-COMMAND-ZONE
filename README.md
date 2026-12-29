@@ -377,7 +377,7 @@ SBMA COMMAND ZONE serves as a demonstration of applied full-stack software and d
 - **GitHub**: [https://github.com/Salil360-cyber](https://github.com/Salil360-cyber)
 - **LinkedIn**: [https://www.linkedin.com/in/salil-gokhale-analytics](https://www.linkedin.com/in/salil-gokhale-analytics)
 - **Email**: `gokhalesalil28@gmail.com`
-- **License**: Apache-2.0
+- **License**: All Rights Reserved (see LICENSE.md)
 
 ---
 *SBMA COMMAND ZONE — Deterministic Analytics with Grounded Intelligence.*
