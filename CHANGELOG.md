@@ -8,6 +8,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Fixed (30 Dec 2026)
+- **Conditional counts**: questions such as "How many patients were admitted?" or "How many flights were cancelled?" now count only matching rows (e.g. 64 of 150, 139 of 8,000) instead of the total row count; negation ("not admitted") is supported.
+- **Example query**: "Compare all airlines by average delay" now maps "delay" to Delay Minutes and returns an airline breakdown.
+- **Synonyms**: "salary / income" → Monthly Income, "churn rate" → ChurnRatePct, "on-time rate" → OnTime = Yes.
+- **Dashboard**: missingness ratio now shows the correct percentage (2.1% instead of 0.0%).
+- **Domain detection**: the logistics sample is no longer detected as aviation ("CustomsDelayDays" contained "delay").
+- **Sample data**: removed duplicate column variants in the HR and Aviation samples.
+- **Package name**: renamed from `react-example` to `sbma-command-zone`.
+- **Self-test suite**: expanded from 11 to 22 checks (22 / 22 PASS).
+
 ### Fixed
 - **Install error**: updated the `esbuild` dev dependency from `^0.25.0` to `^0.28.0` so `npm install` runs cleanly with Vite 8 (previously it stopped with an `ERESOLVE` peer dependency conflict).
 

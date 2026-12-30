@@ -246,12 +246,23 @@ export function detectDatasetDomain(columnNames: string[]): DatasetDomain {
     return 'healthcare';
   }
 
+  // Logistics / Supply Chain (checked before Aviation so CustomsDelayDays doesn't misclassify as aviation)
+  if (
+    joined.includes('shipment') ||
+    joined.includes('carrier') ||
+    joined.includes('cargo') ||
+    joined.includes('freight') ||
+    joined.includes('transit') ||
+    joined.includes('port')
+  ) {
+    return 'logistics';
+  }
+
   // Aviation
   if (
     joined.includes('flight') ||
     joined.includes('airline') ||
     joined.includes('airport') ||
-    joined.includes('delay') ||
     joined.includes('passenger') ||
     joined.includes('route')
   ) {
@@ -281,17 +292,6 @@ export function detectDatasetDomain(columnNames: string[]): DatasetDomain {
     joined.includes('customer')
   ) {
     return 'ecommerce';
-  }
-
-  // Logistics / Supply Chain
-  if (
-    joined.includes('shipment') ||
-    joined.includes('carrier') ||
-    joined.includes('cargo') ||
-    joined.includes('transit') ||
-    joined.includes('port')
-  ) {
-    return 'logistics';
   }
 
   // Finance / SaaS

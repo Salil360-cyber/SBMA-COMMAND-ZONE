@@ -206,6 +206,7 @@ export interface RequestedMetric {
     | 'variance'
     | string;
   condition?: any;
+  negate?: boolean;
   aggregation: AggregationMethod;
   targetValue?: any;
 }

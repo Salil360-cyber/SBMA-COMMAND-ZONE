@@ -240,7 +240,7 @@ To ensure visual clarity and consistency across reports:
 The engine includes an automated diagnostic test suite (`runAnalyticalEngineSelfTest`):
 
 - **Suite Execution**: Executable directly from `SystemMonitorView.tsx` or via command-line script.
-- **Total Tests**: Exactly 11 regression test cases.
+- **Total Tests**: Exactly 22 regression test cases.
 - **Coverage Areas**:
   1. *Regression 1*: Exact 2-metric preservation (Average Age and Monthly Income).
   2. *Regression 2*: Total rows preservation for total employee counts.
@@ -253,8 +253,9 @@ The engine includes an automated diagnostic test suite (`runAnalyticalEngineSelf
   9. *Test E*: Grouped numerical averages by Airline.
   10. *Test F*: Non-grouped multi-metric queries.
   11. *Aviation Benchmark*: 8-metric regression over 8,000 live records.
+  12. *Tests 12–22*: Value filters, compound `where` filters, grouped SUM ranking, time-series SUM aggregation, filtered rates, and unmapped-query rejection.
 
-**Current Status**: **11 / 11 PASS**
+**Current Status**: **22 / 22 PASS**
 
 ---
 

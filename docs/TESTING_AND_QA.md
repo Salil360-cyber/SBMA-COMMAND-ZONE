@@ -66,8 +66,9 @@ The core analytics engine embeds an automated diagnostic suite (`runAnalyticalEn
 | **9 (E)** | Grouped numeric average | `"Compare average delay minutes by Airline"` $\rightarrow$ Grouped average without metric drift. | **PASS** |
 | **10 (F)** | Multi-metric non-grouped query | `"Calculate average age and attrition rate"` $\rightarrow$ Flat calculations, no auto-grouping. | **PASS** |
 | **11** | Aviation 8-Metric Benchmark | Calculates all 8 benchmark metrics over 8,000 live records. | **PASS** |
+| **12–22** | Filters, Ranking, Time-Series SUM & Rejection | Verifies value filters, compound `where` filters, grouped SUM ranking, time-series SUM, filtered averages/rates, and unmapped query rejection. | **PASS** |
 
-**Suite Result**: **11 / 11 PASS (100%)**
+**Suite Result**: **22 / 22 PASS (100%)**
 
 ---
 
@@ -200,7 +201,7 @@ Simulated complete API disconnection (invalid key or network severance):
 | Regression Target | Verification Method | Status |
 | :--- | :--- | :---: |
 | **TypeScript Type Checks** | `npm run lint` (`tsc --noEmit`) | **PASS** |
-| **Deterministic Unit Tests** | `runAnalyticalEngineSelfTest` (11 tests) | **PASS** |
+| **Deterministic Unit Tests** | `runAnalyticalEngineSelfTest` (22 tests) | **PASS** |
 | **Aviation 8-Metric Benchmark** | Dynamic evaluation of 8,000 records | **PASS** |
 | **Group-By Reconciliation** | Status subtotal sum vs. total distance | **PASS** |
 | **API Fallback Path** | Simulated 503/429 error handling | **PASS** |

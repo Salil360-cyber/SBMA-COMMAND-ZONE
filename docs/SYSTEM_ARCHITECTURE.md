@@ -254,12 +254,12 @@ The reliability architecture ensures that third-party AI outages never block an 
 System reliability is validated across multiple layers:
 
 1. **Static Type Safety**: `npm run lint` executes `tsc --noEmit`, verifying zero type mismatches or broken imports.
-2. **Automated Diagnostic Suite (`runAnalyticalEngineSelfTest`)**: An embedded 11-point regression suite in `src/utils/analyticalEngine.ts` verifying metric preservation, grouping logic, and benchmark values.
+2. **Automated Diagnostic Suite (`runAnalyticalEngineSelfTest`)**: An embedded 22-point regression suite in `src/utils/analyticalEngine.ts` verifying metric preservation, grouping logic, filter execution, and benchmark values.
 3. **Commercial Aviation Benchmark**: Validates 8 distinct metrics over 8,000 live records against expected regression values.
 4. **Group-By Matrix Reconciliation**: Verifies that grouped subtotals sum exactly to global population aggregates.
 5. **Fallback Circuit Breaker Testing**: Verifies that simulated 503/429 errors gracefully return deterministic calculations without unhandled rejections.
 
-**Current Test Status**: **11 / 11 PASS**
+**Current Test Status**: **22 / 22 PASS**
 
 *(End-to-end browser automation suites such as Cypress or Playwright are not currently configured).*
 

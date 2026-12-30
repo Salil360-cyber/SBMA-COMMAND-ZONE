@@ -220,7 +220,7 @@ export interface Dataset {
   - `executeQueryPlan(plan, rows, profile)`: Main execution dispatcher.
   - `calculateSingleMetric(metric, rows)`: Evaluates count, conditional count, rate, sum, avg, median, min, max.
   - Group-by partitioning using in-memory `Map<string, Record<string, any>[]>`.
-  - `runAnalyticalEngineSelfTest()`: 11-point automated diagnostic suite.
+  - `runAnalyticalEngineSelfTest()`: 22-point automated diagnostic suite.
 
 ---
 

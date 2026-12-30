@@ -174,6 +174,8 @@ export const AnalystView: React.FC<AnalystViewProps> = ({ dataset }) => {
           ? 'patient records'
           : profile.domain === 'hr'
           ? 'employee records'
+          : profile.domain === 'logistics'
+          ? 'shipment records'
           : 'records';
       let finalDataBasis = `${executionResult.calculationDetails.rowsAnalyzed.toLocaleString()} ${domainEntity} evaluated across ${dataset.name}.`;
       let aiExplanationStatus: 'available' | 'unavailable' | 'none' = 'none';

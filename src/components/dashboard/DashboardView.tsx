@@ -204,9 +204,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       id: 'missing-values',
       label: 'MISSING VALUES',
       value: profile.totalMissingCells.toLocaleString(),
-      subValue: `${profile.missingRatio.toFixed(1)}% missingness ratio`,
+      subValue: `${(profile.missingRatio * 100).toFixed(1)}% missingness ratio`,
       icon: AlertTriangle,
-      accent: profile.missingRatio > 5 ? 'amber' : 'emerald',
+      accent: profile.missingRatio * 100 > 5 ? 'amber' : 'emerald',
       status: profile.missingRatio === 0 ? 'ZERO NULLS' : 'MONITORED',
       statusColor:
         profile.missingRatio === 0

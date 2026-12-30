@@ -183,6 +183,32 @@ export function validateQueryPlan(
     };
   }
 
+  // Validate filters
+  if (plan.filters && plan.filters.length > 0) {
+    for (const f of plan.filters) {
+      if (f.column === '__ANY_CATEGORICAL__') continue;
+      if (!allColNames.includes(f.column)) {
+        return {
+          valid: false,
+          validMetrics: [],
+          failedMetrics: [],
+          reason: `Filter column "${f.column}" does not exist in the dataset. Available columns: ${allColNames.join(', ')}`,
+        };
+      }
+      if (['>', '<', '>=', '<='].includes(f.operator)) {
+        const colProf = profile.columns.find((c) => c.name === f.column);
+        if (colProf && colProf.type !== 'numeric') {
+          return {
+            valid: false,
+            validMetrics: [],
+            failedMetrics: [],
+            reason: `Cannot apply numeric condition "${f.operator} ${f.value}" on non-numeric column "${f.column}".`,
+          };
+        }
+      }
+    }
+  }
+
   return {
     valid: true,
     validMetrics,
@@ -245,21 +271,29 @@ export function calculateSingleMetric(
     };
   }
 
-  // 2. CONDITIONAL COUNT (Requirement 5: e.g. Employees with Over Time = Yes)
+  // 2. CONDITIONAL COUNT (Requirement 5: e.g. Employees with Over Time = Yes, supports negation)
   if (metric.operation === 'conditional_count') {
     const condition = metric.condition ?? 'Yes';
-    const condNorm = String(condition).trim().toLowerCase().replace(/[- _]/g, '');
+    const negate = Boolean(metric.negate);
+    const condStr = String(condition).trim().toLowerCase();
+    const condNorm = condStr.replace(/[- _]/g, '');
+    const isGenderCol = /gender|sex/i.test(col || '');
     let count = 0;
+
     for (const r of rows) {
       const val = r[col!];
       if (isMissing(val)) continue;
-      const valNorm = String(val).trim().toLowerCase().replace(/[- _]/g, '');
-      if (
-        String(val).trim().toLowerCase() === String(condition).trim().toLowerCase() ||
+      const valStr = String(val).trim().toLowerCase();
+      const valNorm = valStr.replace(/[- _]/g, '');
+      const matches =
+        valStr === condStr ||
         valNorm === condNorm ||
-        (condition === 'Yes' && (val === 1 || val === true || String(val).toLowerCase() === 'true')) ||
-        (condition === 'No' && (val === 0 || val === false || String(val).toLowerCase() === 'false'))
-      ) {
+        (condition === 'Yes' && (val === 1 || val === true || valStr === 'true')) ||
+        (condition === 'No' && (val === 0 || val === false || valStr === 'false')) ||
+        (isGenderCol && (condStr === 'female' || condStr === 'f') && (valStr === 'female' || valStr === 'f')) ||
+        (isGenderCol && (condStr === 'male' || condStr === 'm') && (valStr === 'male' || valStr === 'm'));
+
+      if (negate ? !matches : matches) {
         count++;
       }
     }
@@ -274,7 +308,7 @@ export function calculateSingleMetric(
       condition,
       value: count,
       formattedValue: count.toLocaleString(),
-      formula: `COUNT(${col} = ${condition})`,
+      formula: negate ? `COUNT(${col} != ${condition})` : `COUNT(${col} = ${condition})`,
       rowsAnalyzed: totalRows,
       status: 'success',
     };
@@ -435,6 +469,202 @@ export function calculateSingleMetric(
   };
 }
 
+function normFilterStr(v: any): string {
+  return String(v).trim().toLowerCase().replace(/[- _]+/g, ' ');
+}
+
+function resolveAndApplyFilters(
+  filters: Array<{ column: string; operator: string; value: any }>,
+  rows: Record<string, any>[],
+  profile: DatasetProfile
+): {
+  success: boolean;
+  filteredRows: Record<string, any>[];
+  resolvedFilters: Array<{ column: string; operator: string; value: any }>;
+  filterDesc: string;
+  filterBanner: string;
+  filterLabels: string[];
+  errorMessage?: string;
+} {
+  if (!filters || filters.length === 0) {
+    return {
+      success: true,
+      filteredRows: rows,
+      resolvedFilters: [],
+      filterDesc: '',
+      filterBanner: '',
+      filterLabels: [],
+    };
+  }
+
+  const resolvedFilters: Array<{ column: string; operator: string; value: any }> = [];
+  const candidateCatCols = Array.from(
+    new Set([
+      ...profile.dimensionCols,
+      ...profile.categoricalCols.filter((c) => !profile.identifierCols.includes(c)),
+      ...profile.booleanCols.filter((c) => !profile.identifierCols.includes(c)),
+    ])
+  );
+
+  for (const f of filters) {
+    if (f.column === '__ANY_CATEGORICAL__') {
+      const targetStr = String(f.value).trim();
+      const targetLower = targetStr.toLowerCase();
+      const targetNorm = normFilterStr(targetStr);
+      const matchedCols: Array<{ col: string; canonicalValue: any }> = [];
+
+      for (const col of candidateCatCols) {
+        let foundVal: any = null;
+        for (const r of rows) {
+          const cell = r[col];
+          if (isMissing(cell)) continue;
+          const cellStr = String(cell).trim();
+          if (cellStr.toLowerCase() === targetLower || normFilterStr(cellStr) === targetNorm) {
+            foundVal = cellStr;
+            break;
+          }
+        }
+        if (foundVal !== null) {
+          matchedCols.push({ col, canonicalValue: foundVal });
+        }
+      }
+
+      if (matchedCols.length === 0) {
+        return {
+          success: false,
+          filteredRows: [],
+          resolvedFilters: [],
+          filterDesc: '',
+          filterBanner: '',
+          filterLabels: [],
+          errorMessage: `Filter value "${targetStr}" could not be matched to any categorical column in the dataset.`,
+        };
+      }
+
+      // Prefer dimension column if multiple matches exist
+      const chosen =
+        matchedCols.length === 1
+          ? matchedCols[0]
+          : matchedCols.find((m) => profile.dimensionCols.includes(m.col)) || matchedCols[0];
+
+      resolvedFilters.push({
+        column: chosen.col,
+        operator: f.operator || '=',
+        value: chosen.canonicalValue,
+      });
+      continue;
+    }
+
+    // Explicit column filter: verify categorical '=' value exists in that column
+    const colProf = profile.columns.find((c) => c.name === f.column);
+    if (!colProf) {
+      return {
+        success: false,
+        filteredRows: [],
+        resolvedFilters: [],
+        filterDesc: '',
+        filterBanner: '',
+        filterLabels: [],
+        errorMessage: `Filter column "${f.column}" does not exist in the dataset.`,
+      };
+    }
+
+    if ((f.operator === '=' || f.operator === '==' || f.operator === 'is' || f.operator === '!=' || f.operator === '<>') && colProf.type !== 'numeric') {
+      const targetLower = String(f.value).trim().toLowerCase();
+      const targetNorm = normFilterStr(f.value);
+      const isGenderCol = /gender|sex/i.test(f.column);
+      let canonicalVal: any = null;
+      const sampleSet = new Set<string>();
+
+      for (const r of rows) {
+        const cell = r[f.column];
+        if (isMissing(cell)) continue;
+        const cellStr = String(cell).trim();
+        const cellLower = cellStr.toLowerCase();
+        if (sampleSet.size < 8) sampleSet.add(cellStr);
+        if (
+          cellLower === targetLower ||
+          normFilterStr(cellStr) === targetNorm ||
+          (isGenderCol && (targetLower === 'female' || targetLower === 'f') && (cellLower === 'female' || cellLower === 'f')) ||
+          (isGenderCol && (targetLower === 'male' || targetLower === 'm') && (cellLower === 'male' || cellLower === 'm'))
+        ) {
+          canonicalVal = cellStr;
+          break;
+        }
+      }
+
+      if (canonicalVal === null) {
+        return {
+          success: false,
+          filteredRows: [],
+          resolvedFilters: [],
+          filterDesc: '',
+          filterBanner: '',
+          filterLabels: [],
+          errorMessage: `Filter value "${f.value}" does not exist in column "${f.column}". Available values include: ${Array.from(sampleSet).join(', ')}.`,
+        };
+      }
+
+      const normOp = f.operator === '!=' || f.operator === '<>' ? '!=' : '=';
+      resolvedFilters.push({ column: f.column, operator: normOp, value: canonicalVal });
+    } else {
+      resolvedFilters.push({ column: f.column, operator: f.operator || '=', value: f.value });
+    }
+  }
+
+  // Apply all resolved filters with AND semantics
+  const filteredRows = rows.filter((row) => {
+    for (const f of resolvedFilters) {
+      const cell = row[f.column];
+      if (isMissing(cell)) return false;
+
+      if (['>', '<', '>=', '<='].includes(f.operator)) {
+        const numCell = parseNumericValue(cell);
+        const numTarget = parseNumericValue(f.value);
+        if (numCell === null || numTarget === null) return false;
+        if (f.operator === '>' && !(numCell > numTarget)) return false;
+        if (f.operator === '<' && !(numCell < numTarget)) return false;
+        if (f.operator === '>=' && !(numCell >= numTarget)) return false;
+        if (f.operator === '<=' && !(numCell <= numTarget)) return false;
+      } else if (f.operator === '!=' || f.operator === '<>') {
+        if (
+          String(cell).trim().toLowerCase() === String(f.value).trim().toLowerCase() ||
+          normFilterStr(cell) === normFilterStr(f.value)
+        ) {
+          return false;
+        }
+      } else {
+        // Equality '='
+        const numTarget = parseNumericValue(f.value);
+        const numCell = parseNumericValue(cell);
+        if (numTarget !== null && numCell !== null && typeof f.value === 'number') {
+          if (numCell !== numTarget) return false;
+        } else {
+          const cellStr = String(cell).trim().toLowerCase();
+          const valStr = String(f.value).trim().toLowerCase();
+          if (cellStr !== valStr && normFilterStr(cell) !== normFilterStr(f.value)) {
+            return false;
+          }
+        }
+      }
+    }
+    return true;
+  });
+
+  const filterLabels = resolvedFilters.map((f) => `${f.column} ${f.operator} ${f.value}`);
+  const filterDesc = filterLabels.join(' AND ');
+  const filterBanner = `Filter applied: ${filterDesc} (${filteredRows.length.toLocaleString()} of ${rows.length.toLocaleString()} records)`;
+
+  return {
+    success: true,
+    filteredRows,
+    resolvedFilters,
+    filterDesc,
+    filterBanner,
+    filterLabels,
+  };
+}
+
 /**
  * Strict Deterministic Execution Engine
  * Executes ONLY the exact requested metrics in plan.metrics!
@@ -445,17 +675,17 @@ export function executeQueryPlan(
   rows: Record<string, any>[],
   profile: DatasetProfile
 ): QueryExecutionResult {
-  const totalRows = rows.length;
+  const unfilteredTotalRows = rows.length;
 
   // 1. UNSUPPORTED QUERY
-  if (plan.intent === 'unsupported' || !plan) {
-    const reason = plan.unsupportedReason || 'Cannot calculate this metric because the required column does not exist.';
+  if (!plan || plan.intent === 'unsupported') {
+    const reason = plan?.unsupportedReason || 'Cannot calculate this metric because the required column does not exist.';
     const resultObj: AnalyticalResultObject = {
       type: 'metric_summary',
       columns: ['Status', 'Message'],
       rows: [['Unsupported', reason]],
       calculations: [],
-      rowCount: totalRows,
+      rowCount: unfilteredTotalRows,
       sourceColumns: [],
       filters: [],
       executionStatus: 'failed',
@@ -467,7 +697,7 @@ export function executeQueryPlan(
       analyticalResult: resultObj,
       calculationDetails: {
         intent: 'Unsupported Query',
-        rowsAnalyzed: totalRows,
+        rowsAnalyzed: unfilteredTotalRows,
         filters: 'None',
         formula: 'N/A',
       },
@@ -516,7 +746,7 @@ export function executeQueryPlan(
       columns: headers,
       rows: tableRows,
       calculations: calcs,
-      rowCount: totalRows,
+      rowCount: unfilteredTotalRows,
       sourceColumns: profile.columns.map((c) => c.name),
       filters: [],
       executionStatus: 'success',
@@ -530,7 +760,7 @@ export function executeQueryPlan(
       analyticalResult: resultObj,
       calculationDetails: {
         intent: 'Data Quality Audit (All Columns)',
-        rowsAnalyzed: totalRows,
+        rowsAnalyzed: unfilteredTotalRows,
         filters: 'All columns evaluated',
         formula: 'COUNT(null) / COUNT(*) for each column',
         multiMetrics: calcs,
@@ -541,12 +771,45 @@ export function executeQueryPlan(
     };
   }
 
+  // APPLY FILTERS BEFORE ANY AGGREGATION (Fixes 1, 2, 6)
+  const filterExec = resolveAndApplyFilters(plan.filters || [], rows, profile);
+  if (!filterExec.success) {
+    const errMsg = filterExec.errorMessage || 'Could not apply query filter.';
+    return {
+      success: false,
+      intent: 'unsupported',
+      directAnswer: errMsg,
+      analyticalResult: {
+        type: 'metric_summary',
+        columns: ['Status', 'Message'],
+        rows: [['Filter Error', errMsg]],
+        calculations: [],
+        rowCount: unfilteredTotalRows,
+        sourceColumns: [],
+        filters: [],
+        executionStatus: 'failed',
+      },
+      calculationDetails: {
+        intent: 'Filter Validation Error',
+        rowsAnalyzed: unfilteredTotalRows,
+        filters: 'Invalid filter',
+        formula: 'N/A',
+      },
+      errorMessage: errMsg,
+    };
+  }
+
+  const workingRows = filterExec.filteredRows;
+  const totalRows = workingRows.length;
+  const hasActiveFilters = filterExec.resolvedFilters.length > 0;
+  const filterPrefix = hasActiveFilters ? `${filterExec.filterBanner}. ` : '';
+
   // 3. CORRELATION
   if (plan.intent === 'correlation' && plan.correlationPair) {
     const { colA, colB } = plan.correlationPair;
     const validPairs: [number, number][] = [];
 
-    for (const r of rows) {
+    for (const r of workingRows) {
       const vA = parseNumericValue(r[colA]);
       const vB = parseNumericValue(r[colB]);
       if (vA !== null && vB !== null) {
@@ -555,7 +818,7 @@ export function executeQueryPlan(
     }
 
     if (validPairs.length < 3) {
-      const err = `Insufficient non-null numeric pairs between "${colA}" and "${colB}" (found ${validPairs.length} pairs).`;
+      const err = `${filterPrefix}Insufficient non-null numeric pairs between "${colA}" and "${colB}" (found ${validPairs.length} pairs).`;
       return {
         success: false,
         intent: 'correlation',
@@ -567,13 +830,14 @@ export function executeQueryPlan(
           calculations: [],
           rowCount: totalRows,
           sourceColumns: [colA, colB],
-          filters: [],
+          filters: filterExec.filterLabels,
           executionStatus: 'failed',
         },
         calculationDetails: {
           intent: 'Pearson Correlation',
           metric: `${colA}, ${colB}`,
           rowsAnalyzed: validPairs.length,
+          filters: hasActiveFilters ? filterExec.filterBanner : 'None',
         },
       };
     }
@@ -589,7 +853,7 @@ export function executeQueryPlan(
     else if (absR >= 0.2) strength = 'weak';
 
     const direction = r > 0 ? 'positive' : r < 0 ? 'inverse (negative)' : 'neutral';
-    const directAnswer = `The Pearson correlation coefficient between **${colA}** and **${colB}** is **r = ${r.toFixed(4)}** (**${strength} ${direction} correlation** based on **${validPairs.length.toLocaleString()} valid paired observations**; ${totalRows - validPairs.length} rows with nulls excluded).`;
+    const directAnswer = `${filterPrefix}The Pearson correlation coefficient between **${colA}** and **${colB}** is **r = ${r.toFixed(4)}** (**${strength} ${direction} correlation** based on **${validPairs.length.toLocaleString()} valid paired observations**; ${totalRows - validPairs.length} rows with nulls excluded).`;
 
     const sampleScatter: ChartDataPoint[] = validPairs.slice(0, 15).map((p, idx) => ({
       label: `Record ${idx + 1}`,
@@ -616,7 +880,7 @@ export function executeQueryPlan(
       ],
       rowCount: totalRows,
       sourceColumns: [colA, colB],
-      filters: ['Non-null pairs only'],
+      filters: hasActiveFilters ? [...filterExec.filterLabels, 'Non-null pairs only'] : ['Non-null pairs only'],
       executionStatus: 'success',
     };
 
@@ -641,7 +905,9 @@ export function executeQueryPlan(
         metric: `${colA} & ${colB}`,
         aggregation: 'PEARSON_R',
         rowsAnalyzed: validPairs.length,
-        filters: `Excluding nulls (${totalRows - validPairs.length} rows excluded)`,
+        filters: hasActiveFilters
+          ? `${filterExec.filterBanner}; excluding nulls (${totalRows - validPairs.length} rows excluded)`
+          : `Excluding nulls (${totalRows - validPairs.length} rows excluded)`,
         formula: `r = Σ((x - x̄)(y - ȳ)) / (σ_x * σ_y * N) = ${r.toFixed(4)}`,
       },
       recommendation: absR < 0.2
@@ -654,6 +920,7 @@ export function executeQueryPlan(
   if (plan.intent === 'time_series') {
     const dateCol = plan.dateColumn || profile.dateCols[0];
     const metric = plan.metrics[0];
+    const timeGrouping = plan.timeGrouping || 'month';
 
     if (!dateCol) {
       return {
@@ -667,58 +934,116 @@ export function executeQueryPlan(
           calculations: [],
           rowCount: totalRows,
           sourceColumns: [],
-          filters: [],
+          filters: filterExec.filterLabels,
           executionStatus: 'failed',
         },
         calculationDetails: { intent: 'Time Series', rowsAnalyzed: totalRows },
       };
     }
 
-    const timeBuckets = new Map<string, { count: number; sum: number }>();
+    const timeBuckets = new Map<string, { count: number; values: number[]; sum: number }>();
     let parsedCount = 0;
 
-    for (const r of rows) {
+    for (const r of workingRows) {
       const rawDate = r[dateCol];
       const parsed = parseDateSafe(rawDate);
       if (!parsed) continue;
 
       parsedCount++;
       const year = parsed.getFullYear();
-      const month = String(parsed.getMonth() + 1).padStart(2, '0');
-      const key = `${year}-${month}`;
-
-      let val = 1;
-      if (metric && metric.column && metric.column !== '*' && metric.column !== 'rows') {
-        const num = parseNumericValue(r[metric.column]);
-        if (num !== null) val = num;
+      const monthNum = parsed.getMonth() + 1;
+      const month = String(monthNum).padStart(2, '0');
+      const day = String(parsed.getDate()).padStart(2, '0');
+      let key = `${year}-${month}`;
+      if (timeGrouping === 'day') {
+        key = `${year}-${month}-${day}`;
+      } else if (timeGrouping === 'year') {
+        key = `${year}`;
+      } else if (timeGrouping === 'quarter') {
+        key = `${year}-Q${Math.ceil(monthNum / 3)}`;
+      } else if (timeGrouping === 'week') {
+        const startOfWeek = new Date(parsed);
+        startOfWeek.setDate(parsed.getDate() - parsed.getDay());
+        key = startOfWeek.toISOString().slice(0, 10);
       }
 
       if (!timeBuckets.has(key)) {
-        timeBuckets.set(key, { count: 0, sum: 0 });
+        timeBuckets.set(key, { count: 0, values: [], sum: 0 });
       }
       const b = timeBuckets.get(key)!;
       b.count++;
-      b.sum += val;
+
+      if (metric && metric.column && metric.column !== '*' && metric.column !== 'rows') {
+        const num = parseNumericValue(r[metric.column]);
+        if (num !== null) {
+          b.values.push(num);
+          b.sum += num;
+        }
+      }
     }
 
     const sortedBuckets = Array.from(timeBuckets.entries()).sort((a, b) => a[0].localeCompare(b[0]));
     const metricHeader = metric ? metric.label : 'Volume Count';
     const normAgg = metric ? normalizeAggregation(metric.aggregation) : 'COUNT';
-    const headers = ['Period (Month)', metricHeader];
-    const tableRows = sortedBuckets.map(([period, data]) => [
-      period,
-      (normAgg === 'AVG'
-        ? (data.sum / data.count).toFixed(2)
-        : normAgg === 'SUM'
-        ? Math.round(data.sum * 100) / 100
-        : data.count
-      ).toLocaleString(),
-    ]);
+    const periodLabel =
+      timeGrouping === 'day'
+        ? 'Period (Day)'
+        : timeGrouping === 'week'
+        ? 'Period (Week)'
+        : timeGrouping === 'quarter'
+        ? 'Period (Quarter)'
+        : timeGrouping === 'year'
+        ? 'Period (Year)'
+        : 'Period (Month)';
+    const headers = [periodLabel, metricHeader];
+
+    const computeBucketValue = (data: { count: number; values: number[]; sum: number }): number => {
+      if (normAgg === 'COUNT') return data.count;
+      if (data.values.length === 0) return 0;
+      if (normAgg === 'SUM') return Math.round(data.sum * 100) / 100;
+      if (normAgg === 'AVG') return Math.round((data.sum / data.values.length) * 100) / 100;
+      const sortedVals = [...data.values].sort((a, b) => a - b);
+      if (normAgg === 'MIN') return Math.round(sortedVals[0] * 100) / 100;
+      if (normAgg === 'MAX') return Math.round(sortedVals[sortedVals.length - 1] * 100) / 100;
+      if (normAgg === 'MEDIAN') return Math.round(calculateQuantile(sortedVals, 0.5) * 100) / 100;
+      return Math.round((data.sum / data.values.length) * 100) / 100;
+    };
+
+    const tableRows = sortedBuckets.map(([period, data]) => {
+      const val = computeBucketValue(data);
+      const formatted =
+        normAgg === 'COUNT'
+          ? val.toLocaleString()
+          : val.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      return [period, formatted];
+    });
 
     const chartData: ChartDataPoint[] = sortedBuckets.map(([period, data]) => ({
       label: period,
-      value: normAgg === 'AVG' ? Math.round((data.sum / data.count) * 100) / 100 : data.count,
+      value: computeBucketValue(data),
     }));
+
+    const grandNumericSum = Math.round(
+      sortedBuckets.reduce((acc, [, d]) => acc + d.sum, 0) * 100
+    ) / 100;
+    const totalValidCount = sortedBuckets.reduce((acc, [, d]) => acc + d.values.length, 0);
+    const overallValue =
+      normAgg === 'SUM'
+        ? grandNumericSum
+        : normAgg === 'AVG' && totalValidCount > 0
+        ? Math.round((grandNumericSum / totalValidCount) * 100) / 100
+        : parsedCount;
+
+    const overallFormatted =
+      normAgg === 'COUNT'
+        ? parsedCount.toLocaleString()
+        : overallValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+    const aggLabel = normAgg === 'SUM' ? 'SUM' : normAgg === 'AVG' ? 'AVG' : normAgg;
+    const calcFormula =
+      normAgg === 'COUNT' || !metric?.column || metric.column === '*'
+        ? `COUNT(*) GROUP BY DATE_TRUNC('${timeGrouping}', ${dateCol})`
+        : `${aggLabel}(${metric.column}) GROUP BY DATE_TRUNC('${timeGrouping}', ${dateCol})`;
 
     const resultObj: AnalyticalResultObject = {
       type: 'timeseries',
@@ -727,26 +1052,34 @@ export function executeQueryPlan(
       calculations: [
         {
           metricName: metricHeader,
-          column: dateCol,
-          columnUsed: dateCol,
-          aggregation: 'MONTHLY_COUNT',
-          value: parsedCount,
-          formattedValue: parsedCount.toLocaleString(),
-          formula: `COUNT(*) GROUP BY DATE_TRUNC('month', ${dateCol})`,
+          column: metric?.column && metric.column !== '*' ? metric.column : dateCol,
+          columnUsed: metric?.column && metric.column !== '*' ? metric.column : dateCol,
+          aggregation: `${timeGrouping.toUpperCase()}_${aggLabel}`,
+          operation: metric?.operation || aggLabel.toLowerCase(),
+          value: overallValue,
+          formattedValue: overallFormatted,
+          formula: calcFormula,
           rowsAnalyzed: parsedCount,
           status: 'success',
         },
       ],
       rowCount: totalRows,
-      sourceColumns: [dateCol],
-      filters: ['Valid date strings'],
+      sourceColumns: Array.from(new Set([dateCol, ...(metric?.column && metric.column !== '*' ? [metric.column] : [])])),
+      filters: hasActiveFilters ? [...filterExec.filterLabels, 'Valid date strings'] : ['Valid date strings'],
       executionStatus: 'success',
     };
+
+    const summaryDetail =
+      normAgg === 'SUM'
+        ? ` using **SUM** aggregation (overall total: **${overallFormatted}**)`
+        : normAgg === 'AVG'
+        ? ` using **AVG** aggregation (overall average: **${overallFormatted}**)`
+        : '';
 
     return {
       success: true,
       intent: 'time_series',
-      directAnswer: `Monthly breakdown of **${metricHeader}** using date column **${dateCol}** across **${sortedBuckets.length} months** (${parsedCount.toLocaleString()} total dates analyzed).`,
+      directAnswer: `${filterPrefix}${timeGrouping.charAt(0).toUpperCase() + timeGrouping.slice(1)}ly breakdown of **${metricHeader}** using date column **${dateCol}** across **${sortedBuckets.length} ${timeGrouping}s** (${parsedCount.toLocaleString()} total dates analyzed)${summaryDetail}.`,
       tableResult: { headers, rows: tableRows },
       analyticalResult: resultObj,
       chartSuggestion: {
@@ -757,13 +1090,13 @@ export function executeQueryPlan(
         yAxisLabel: metricHeader,
       },
       calculationDetails: {
-        intent: 'Monthly Time Series',
+        intent: `${timeGrouping.charAt(0).toUpperCase() + timeGrouping.slice(1)}ly Time Series`,
         dimension: dateCol,
         metric: metricHeader,
-        aggregation: 'COUNT_BY_MONTH',
+        aggregation: `${aggLabel}_BY_${timeGrouping.toUpperCase()}`,
         rowsAnalyzed: parsedCount,
-        filters: 'Valid date values only',
-        formula: `COUNT(*) GROUP BY TO_CHAR(${dateCol}, 'YYYY-MM')`,
+        filters: hasActiveFilters ? `${filterExec.filterBanner}; valid date values only` : 'Valid date values only',
+        formula: calcFormula,
       },
       recommendation: 'Track seasonal volume shifts to align operational capacity.',
     };
@@ -790,7 +1123,7 @@ export function executeQueryPlan(
           calculations: [],
           rowCount: totalRows,
           sourceColumns: [],
-          filters: [],
+          filters: filterExec.filterLabels,
           executionStatus: 'failed',
         },
         calculationDetails: { intent: 'Grouped Aggregation', rowsAnalyzed: totalRows },
@@ -800,7 +1133,7 @@ export function executeQueryPlan(
     // Partition rows by dimension value
     const groups = new Map<string, Record<string, any>[]>();
 
-    for (const r of rows) {
+    for (const r of workingRows) {
       let key = r[dim];
       if (isMissing(key)) {
         key = missingPlaceholder;
@@ -827,7 +1160,15 @@ export function executeQueryPlan(
     const tableRows: (string | number)[][] = [];
 
     const defaultCountLabel =
-      profile.domain === 'hr' ? 'Total Employees' : profile.domain === 'healthcare' ? 'Patient Count' : profile.domain === 'aviation' ? 'Flight Count' : 'Record Count';
+      profile.domain === 'hr'
+        ? 'Total Employees'
+        : profile.domain === 'healthcare'
+        ? 'Patient Count'
+        : profile.domain === 'aviation'
+        ? 'Flight Count'
+        : profile.domain === 'logistics'
+        ? 'Shipment Count'
+        : 'Record Count';
 
     if (isGroupedRate) {
       const rateMetric = metricsToCompute[0];
@@ -908,6 +1249,11 @@ export function executeQueryPlan(
       };
     });
 
+    const resultFilters = [
+      ...filterExec.filterLabels,
+      ...(plan.includeMissingAs ? [`Missing ${dim} labeled as "${missingPlaceholder}"`] : []),
+    ];
+
     const resultObj: AnalyticalResultObject = {
       type: 'table',
       columns: headers,
@@ -926,7 +1272,7 @@ export function executeQueryPlan(
       })),
       rowCount: totalRows,
       sourceColumns: [dim, ...metricsToCompute.map((m) => m.column || dim)],
-      filters: plan.includeMissingAs ? [`Missing ${dim} labeled as "${missingPlaceholder}"`] : [],
+      filters: resultFilters,
       executionStatus: 'success',
       requestedMetricsCount: metricsToCompute.length,
       returnedMetricsCount: metricsToCompute.length,
@@ -939,9 +1285,12 @@ export function executeQueryPlan(
         ? 'patient records'
         : profile.domain === 'hr'
         ? 'employee records'
+        : profile.domain === 'logistics'
+        ? 'shipment records'
         : 'records';
 
-    const directAnswer = `Breakdown by **${dim}** across **${groups.size} categories** (${totalRows.toLocaleString()} total ${entityLabel} analyzed). **${effectiveRows[0]?.[0]}** leads with **${effectiveRows[0]?.[effectiveRows[0]?.length - 1]}**.`;
+    const topVerb = plan.sort?.direction === 'asc' ? 'is lowest with' : 'leads with';
+    const directAnswer = `${filterPrefix}Breakdown by **${dim}** across **${groups.size} categories** (${totalRows.toLocaleString()} total ${entityLabel} analyzed). **${effectiveRows[0]?.[0] ?? 'N/A'}** ${topVerb} **${effectiveRows[0]?.[effectiveRows[0]?.length - 1] ?? 'N/A'}**.`;
 
     return {
       success: true,
@@ -962,16 +1311,18 @@ export function executeQueryPlan(
         metric: metricsToCompute.map((m) => m.label).join(', '),
         aggregation: String(metricsToCompute[0]?.aggregation || 'GROUP_BY'),
         rowsAnalyzed: totalRows,
-        filters: plan.includeMissingAs ? `Missing values mapped to "${missingPlaceholder}"` : 'None',
+        filters: hasActiveFilters
+          ? filterExec.filterBanner
+          : plan.includeMissingAs
+          ? `Missing values mapped to "${missingPlaceholder}"`
+          : 'None',
         formula: `${metricsToCompute.map((m) => `${m.operation || m.aggregation}(${m.column || '*'})`).join(', ')} GROUP BY ${dim}`,
       },
       recommendation: `Potential next analysis: examine metric distributions across ${effectiveRows[0]?.[0]} and ${effectiveRows[1]?.[0] || 'other categories'} where corresponding operational data is available.`,
     };
   }
 
-  // 6. STRICT REQUESTED-METRIC EXECUTION (Requirement 1, 2, 6, 8)
-  // ONLY iterate over plan.metrics.
-  // NEVER loop through profile.numericCols or auto-generate unrequested metrics!
+  // 6. STRICT REQUESTED-METRIC EXECUTION
   let calculations: CalculationItem[] = [];
 
   const metricsToRun = plan.metrics.length > 0
@@ -982,7 +1333,7 @@ export function executeQueryPlan(
 
   for (const metric of metricsToRun) {
     try {
-      const calcItem = calculateSingleMetric(metric, rows);
+      const calcItem = calculateSingleMetric(metric, workingRows);
       calculations.push(calcItem);
     } catch (err: any) {
       calculations.push({
@@ -1002,16 +1353,12 @@ export function executeQueryPlan(
     }
   }
 
-  // REQUIREMENT 8: RESULT VALIDATION
-  // Before returning, enforce: requestedMetrics.length === returnedMetrics.length
-  // No returned metric exists that was not requested!
   const requestedCount = metricsToRun.length;
   if (calculations.length !== requestedCount) {
     const requestedLabels = new Set(metricsToRun.map((m) => m.label));
     calculations = calculations.filter((c) => requestedLabels.has(c.metricName));
   }
 
-  // Exact requested headers: Metric | Value | Column Used | Calculation
   const headers = ['Metric', 'Value', 'Column Used', 'Calculation'];
   const tableRows: (string | number)[][] = calculations.map((c) => [
     c.metricName,
@@ -1030,16 +1377,18 @@ export function executeQueryPlan(
     calculations,
     rowCount: totalRows,
     sourceColumns: Array.from(new Set(calculations.map((c) => c.columnUsed || c.column))),
-    filters: [],
+    filters: filterExec.filterLabels,
     executionStatus,
     requestedMetricsCount: requestedCount,
     returnedMetricsCount: calculations.length,
   };
 
-  // Requirement 7: Calculation Details must describe ONLY the requested calculations
   const summaryBullets = calculations
     .map((c) => {
       if (c.status === 'success') {
+        if (c.operation === 'conditional_count' && c.rowsAnalyzed > 0) {
+          return `• **${c.metricName}**: ${c.formattedValue} of ${c.rowsAnalyzed.toLocaleString()} (${c.formula})`;
+        }
         return `• **${c.metricName}**: ${c.formattedValue} (${c.formula})`;
       } else {
         return `• **${c.metricName}**: Failed (${c.error || 'Execution error'})`;
@@ -1054,9 +1403,11 @@ export function executeQueryPlan(
       ? 'patient records'
       : profile.domain === 'hr'
       ? 'employee records'
+      : profile.domain === 'logistics'
+      ? 'shipment records'
       : 'records';
 
-  const directAnswer = `Calculated exactly **${calculations.length} requested metrics** deterministically from all **${totalRows.toLocaleString()} ${domainEntity}** analyzed:\n\n${summaryBullets}`;
+  const directAnswer = `${filterPrefix}Calculated exactly **${calculations.length} requested ${calculations.length === 1 ? 'metric' : 'metrics'}** deterministically from **${totalRows.toLocaleString()} ${domainEntity}** analyzed:\n\n${summaryBullets}`;
 
   return {
     success: executionStatus !== 'failed',
@@ -1067,11 +1418,11 @@ export function executeQueryPlan(
     calculationDetails: {
       intent: 'Strict Requested-Metric Execution',
       rowsAnalyzed: totalRows,
-      filters: `All valid ${domainEntity} analyzed`,
+      filters: hasActiveFilters ? filterExec.filterBanner : `All valid ${domainEntity} analyzed`,
       formula: calculations.map((c) => `${c.metricName}: ${c.formula}`).join(' | '),
       multiMetrics: calculations,
     },
-    recommendation: 'Potential next analysis: compare delay rates and average delay minutes across route-distance bands and investigate operational factors where corresponding data is available.',
+    recommendation: 'Potential next analysis: compare segment performance and investigate operational factors where corresponding data is available.',
   };
 }
 
@@ -1294,6 +1645,243 @@ export function runAnalyticalEngineSelfTest(
     });
   } catch (e: any) {
     testResults.push({ test: 'Aviation Benchmark', status: 'FAIL', output: e.message });
+  }
+
+  // Load E-commerce dataset and profile for E-commerce tests
+  const ecomDataset = SAMPLE_DATASETS.find((d) => d.id === 'demo-ecommerce');
+  const ecomRows = ecomDataset ? ecomDataset.data : effectiveRows;
+  const ecomProfile = ecomDataset ? calculateDatasetProfile(ecomDataset.data) : effectiveProfile;
+
+  // NEW TEST 12: E-commerce "Total sales in Europe" = 8,355.50, filter Region = Europe, 12 rows
+  try {
+    const q12 = 'Total sales in Europe';
+    const p12 = generateQueryPlan(q12, ecomProfile);
+    const r12 = executeQueryPlan(p12, ecomRows, ecomProfile);
+    const val12 = Number(r12.analyticalResult.calculations[0]?.value);
+    const pass12 =
+      r12.success &&
+      Math.abs(val12 - 8355.5) < 0.01 &&
+      p12.filters.some((f) => f.column === 'Region' && f.value === 'Europe') &&
+      r12.analyticalResult.rowCount === 12 &&
+      /Region = Europe/i.test(r12.directAnswer) &&
+      /12 of 40/i.test(r12.directAnswer);
+    testResults.push({
+      test: 'Test 12: E-commerce "Total sales in Europe" = 8,355.50 (Region = Europe, 12 rows)',
+      status: pass12 ? 'PASS' : 'FAIL',
+      output: `val=${val12}, rows=${r12.analyticalResult.rowCount}, filters=${JSON.stringify(p12.filters)}`,
+    });
+  } catch (e: any) {
+    testResults.push({ test: 'Test 12', status: 'FAIL', output: e.message });
+  }
+
+  // NEW TEST 13: E-commerce "Total sales where Region is Europe and Category is Electronics" = 3,545.00
+  try {
+    const q13 = 'Total sales where Region is Europe and Category is Electronics';
+    const p13 = generateQueryPlan(q13, ecomProfile);
+    const r13 = executeQueryPlan(p13, ecomRows, ecomProfile);
+    const val13 = Number(r13.analyticalResult.calculations[0]?.value);
+    const pass13 =
+      r13.success &&
+      Math.abs(val13 - 3545) < 0.01 &&
+      p13.filters.length === 2 &&
+      r13.analyticalResult.rowCount === 5;
+    testResults.push({
+      test: 'Test 13: E-commerce "Total sales where Region is Europe and Category is Electronics" = 3,545.00',
+      status: pass13 ? 'PASS' : 'FAIL',
+      output: `val=${val13}, rows=${r13.analyticalResult.rowCount}, filters=${JSON.stringify(p13.filters)}`,
+    });
+  } catch (e: any) {
+    testResults.push({ test: 'Test 13', status: 'FAIL', output: e.message });
+  }
+
+  // NEW TEST 14: E-commerce "Average discount for Electronics in Europe" = 0.05
+  try {
+    const q14 = 'Average discount for Electronics in Europe';
+    const p14 = generateQueryPlan(q14, ecomProfile);
+    const r14 = executeQueryPlan(p14, ecomRows, ecomProfile);
+    const val14 = Number(r14.analyticalResult.calculations[0]?.value);
+    const pass14 =
+      r14.success &&
+      Math.abs(val14 - 0.05) < 0.001 &&
+      p14.filters.length === 2 &&
+      r14.analyticalResult.rowCount === 5;
+    testResults.push({
+      test: 'Test 14: E-commerce "Average discount for Electronics in Europe" = 0.05',
+      status: pass14 ? 'PASS' : 'FAIL',
+      output: `val=${val14}, rows=${r14.analyticalResult.rowCount}, filters=${JSON.stringify(p14.filters)}`,
+    });
+  } catch (e: any) {
+    testResults.push({ test: 'Test 14', status: 'FAIL', output: e.message });
+  }
+
+  // NEW TEST 15: E-commerce "Which category has the highest sales?" = Electronics 13,520 + all 4 groups
+  try {
+    const q15 = 'Which category has the highest sales?';
+    const p15 = generateQueryPlan(q15, ecomProfile);
+    const r15 = executeQueryPlan(p15, ecomRows, ecomProfile);
+    const rows15 = r15.tableResult?.rows || [];
+    const parseCell = (rowIdx: number) =>
+      parseFloat(String(rows15[rowIdx]?.[rows15[rowIdx].length - 1] ?? '').replace(/,/g, ''));
+    const pass15 =
+      r15.success &&
+      p15.limit === null &&
+      rows15.length === 4 &&
+      rows15[0]?.[0] === 'Electronics' &&
+      Math.abs(parseCell(0) - 13520) < 0.01 &&
+      rows15[1]?.[0] === 'Furniture' &&
+      Math.abs(parseCell(1) - 7327.25) < 0.01 &&
+      rows15[2]?.[0] === 'Apparel' &&
+      Math.abs(parseCell(2) - 1980) < 0.01 &&
+      rows15[3]?.[0] === 'Office Supplies' &&
+      Math.abs(parseCell(3) - 1475) < 0.01;
+    testResults.push({
+      test: 'Test 15: E-commerce "Which category has the highest sales?" ranks all 4 categories by SUM',
+      status: pass15 ? 'PASS' : 'FAIL',
+      output: `groups=${rows15.length}, top=${rows15[0]?.[0]}:${rows15[0]?.[rows15[0].length - 1]}`,
+    });
+  } catch (e: any) {
+    testResults.push({ test: 'Test 15', status: 'FAIL', output: e.message });
+  }
+
+  // NEW TEST 16: E-commerce "Total sales by month" monthly values add up to 24,302.25
+  try {
+    const q16 = 'Total sales by month';
+    const p16 = generateQueryPlan(q16, ecomProfile);
+    const r16 = executeQueryPlan(p16, ecomRows, ecomProfile);
+    const monthlySum = (r16.chartSuggestion?.data || []).reduce((acc, d) => acc + d.value, 0);
+    const tableSum = (r16.tableResult?.rows || []).reduce(
+      (acc, row) => acc + (parseFloat(String(row[1]).replace(/,/g, '')) || 0),
+      0
+    );
+    const pass16 =
+      r16.success &&
+      p16.intent === 'time_series' &&
+      Math.abs(monthlySum - 24302.25) < 0.01 &&
+      Math.abs(tableSum - 24302.25) < 0.01;
+    testResults.push({
+      test: 'Test 16: E-commerce "Total sales by month" monthly values sum to 24,302.25',
+      status: pass16 ? 'PASS' : 'FAIL',
+      output: `chartSum=${monthlySum.toFixed(2)}, tableSum=${tableSum.toFixed(2)}`,
+    });
+  } catch (e: any) {
+    testResults.push({ test: 'Test 16', status: 'FAIL', output: e.message });
+  }
+
+  // NEW TEST 17: E-commerce "What is the total sales?" = 24,302.25 with no filter
+  try {
+    const q17 = 'What is the total sales?';
+    const p17 = generateQueryPlan(q17, ecomProfile);
+    const r17 = executeQueryPlan(p17, ecomRows, ecomProfile);
+    const val17 = Number(r17.analyticalResult.calculations[0]?.value);
+    const pass17 =
+      r17.success &&
+      p17.filters.length === 0 &&
+      Math.abs(val17 - 24302.25) < 0.01 &&
+      r17.analyticalResult.rowCount === 40;
+    testResults.push({
+      test: 'Test 17: E-commerce "What is the total sales?" = 24,302.25 with no filter',
+      status: pass17 ? 'PASS' : 'FAIL',
+      output: `val=${val17}, filters=${p17.filters.length}, rows=${r17.analyticalResult.rowCount}`,
+    });
+  } catch (e: any) {
+    testResults.push({ test: 'Test 17', status: 'FAIL', output: e.message });
+  }
+
+  // NEW TEST 18: HR "Attrition rate for Sales department" = 113 / 441 = 25.62%
+  try {
+    const q18 = 'Attrition rate for Sales department';
+    const p18 = generateQueryPlan(q18, hrProfile);
+    const r18 = executeQueryPlan(p18, hrRows, hrProfile);
+    const c18 = r18.analyticalResult.calculations[0];
+    const pass18 =
+      r18.success &&
+      c18?.numerator === 113 &&
+      c18?.denominator === 441 &&
+      Math.abs(Number(c18?.value) - 25.62) < 0.01;
+    testResults.push({
+      test: 'Test 18: HR "Attrition rate for Sales department" = 113 / 441 = 25.62%',
+      status: pass18 ? 'PASS' : 'FAIL',
+      output: `val=${c18?.value}% (${c18?.numerator}/${c18?.denominator}), filters=${JSON.stringify(p18.filters)}`,
+    });
+  } catch (e: any) {
+    testResults.push({ test: 'Test 18', status: 'FAIL', output: e.message });
+  }
+
+  // NEW TEST 19: HR "What is the attrition rate?" = 298 / 1,470 = 20.27%
+  try {
+    const q19 = 'What is the attrition rate?';
+    const p19 = generateQueryPlan(q19, hrProfile);
+    const r19 = executeQueryPlan(p19, hrRows, hrProfile);
+    const c19 = r19.analyticalResult.calculations[0];
+    const pass19 =
+      r19.success &&
+      p19.filters.length === 0 &&
+      c19?.numerator === 298 &&
+      c19?.denominator === 1470 &&
+      Math.abs(Number(c19?.value) - 20.27) < 0.01;
+    testResults.push({
+      test: 'Test 19: HR "What is the attrition rate?" = 298 / 1,470 = 20.27%',
+      status: pass19 ? 'PASS' : 'FAIL',
+      output: `val=${c19?.value}% (${c19?.numerator}/${c19?.denominator}), filters=${p19.filters.length}`,
+    });
+  } catch (e: any) {
+    testResults.push({ test: 'Test 19', status: 'FAIL', output: e.message });
+  }
+
+  // NEW TEST 20: Aviation "Average delay minutes for delayed flights" = 25.01 over 2,511 rows
+  try {
+    const q20 = 'Average delay minutes for delayed flights';
+    const p20 = generateQueryPlan(q20, aviationProfile);
+    const r20 = executeQueryPlan(p20, aviationRows, aviationProfile);
+    const c20 = r20.analyticalResult.calculations[0];
+    const pass20 =
+      r20.success &&
+      Math.abs(Number(c20?.value) - 25.01) < 0.01 &&
+      c20?.rowsAnalyzed === 2511 &&
+      r20.analyticalResult.rowCount === 2511;
+    testResults.push({
+      test: 'Test 20: Aviation "Average delay minutes for delayed flights" = 25.01 over 2,511 rows',
+      status: pass20 ? 'PASS' : 'FAIL',
+      output: `val=${c20?.value}, rowsAnalyzed=${c20?.rowsAnalyzed}, filters=${JSON.stringify(p20.filters)}`,
+    });
+  } catch (e: any) {
+    testResults.push({ test: 'Test 20', status: 'FAIL', output: e.message });
+  }
+
+  // NEW TEST 21: Aviation "What is the delay rate?" = 2,511 / 8,000 = 31.39%
+  try {
+    const q21 = 'What is the delay rate?';
+    const p21 = generateQueryPlan(q21, aviationProfile);
+    const r21 = executeQueryPlan(p21, aviationRows, aviationProfile);
+    const c21 = r21.analyticalResult.calculations[0];
+    const pass21 =
+      r21.success &&
+      p21.filters.length === 0 &&
+      c21?.numerator === 2511 &&
+      c21?.denominator === 8000 &&
+      Math.abs(Number(c21?.value) - 31.39) < 0.01;
+    testResults.push({
+      test: 'Test 21: Aviation "What is the delay rate?" = 2,511 / 8,000 = 31.39%',
+      status: pass21 ? 'PASS' : 'FAIL',
+      output: `val=${c21?.value}% (${c21?.numerator}/${c21?.denominator}), filters=${p21.filters.length}`,
+    });
+  } catch (e: any) {
+    testResults.push({ test: 'Test 21', status: 'FAIL', output: e.message });
+  }
+
+  // NEW TEST 22: Negative test "What is the weather in Mumbai?" on E-commerce must return success: false
+  try {
+    const q22 = 'What is the weather in Mumbai?';
+    const p22 = generateQueryPlan(q22, ecomProfile);
+    const r22 = executeQueryPlan(p22, ecomRows, ecomProfile);
+    const pass22 = r22.success === false && p22.intent === 'unsupported';
+    testResults.push({
+      test: 'Test 22: Negative test "What is the weather in Mumbai?" returns success: false',
+      status: pass22 ? 'PASS' : 'FAIL',
+      output: `success=${r22.success}, intent=${p22.intent}, reason=${r22.directAnswer}`,
+    });
+  } catch (e: any) {
+    testResults.push({ test: 'Test 22', status: 'FAIL', output: e.message });
   }
 
   const passedTests = testResults.filter((t) => t.status === 'PASS').length;

@@ -188,7 +188,7 @@ If Gemini remains unreachable after 3 attempts or times out:
 - **Validation Status**: **0 errors, 0 warnings** across all components and utility engines.
 
 ### Automated Diagnostic Test Suite
-The codebase includes an integrated 11-point regression suite (`runAnalyticalEngineSelfTest`):
+The codebase includes an integrated 22-point regression suite (`runAnalyticalEngineSelfTest`):
 1. **Regression 1**: Exactly 2 metrics for *"Average Age and Average Monthly Income"*.
 2. **Regression 2**: Total rows preservation for *"Total Employees"*.
 3. **Regression 3**: Conditional binary counts for *"Over Time Yes and No"*.
@@ -201,7 +201,9 @@ The codebase includes an integrated 11-point regression suite (`runAnalyticalEng
 10. **Test F**: Metric preservation without auto-grouping injection.
 11. **Aviation Benchmark**: 8-metric benchmark verification over 8,000 rows.
 
-**Current Test Result**: **11 / 11 PASS**
+12. **Tests 12–22**: Filtered aggregations, compound `where ... and ...` filters, grouped `highest` SUM rankings, time-series `SUM` aggregation, filtered attrition/delay rates, and unmapped query rejection.
+
+**Current Test Result**: **22 / 22 PASS**
 
 *(End-to-end browser automation tools like Cypress or Playwright are not included in the current package setup).*
 
