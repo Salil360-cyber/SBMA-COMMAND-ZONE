@@ -145,6 +145,7 @@ export function profileColumn(name: string, rows: Record<string, any>[]): Column
     uniqueCount,
     uniquePct: Math.round(uniquePct * 10) / 10,
     sampleValues,
+    ...(uniqueCount > 0 && uniqueCount <= 50 ? { categoryValues: Array.from(uniqueSet) } : {}),
   };
 
   if (type === 'numeric' && nonMissingValues.length > 0) {

@@ -46,7 +46,8 @@ export default function App() {
         return res.json();
       })
       .then((data) => {
-        if (data && data.hasApiKey === false) {
+        if (!data) return; // health check failed: keep AI marked unavailable
+        if (data.hasApiKey === false) {
           setAiAvailable(false);
         } else {
           setAiAvailable(true);

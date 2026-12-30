@@ -570,6 +570,37 @@ export function extractFiltersAndCleanQuery(
  * Converts natural-language user metric requests into structured RequestedMetric objects.
  * MUST NOT automatically aggregate unrequested numeric columns!
  */
+/**
+ * Matches a free-text word (e.g. "approved", "approval", "rejection") against the distinct
+ * values of low-cardinality categorical columns. Uses exact match first, then a shared
+ * 5+ letter stem ("approv", "reject"). Identifier, numeric and date columns are skipped.
+ */
+function findCategoryValueMatch(
+  word: string,
+  profile: DatasetProfile
+): { column: string; value: string } | null {
+  const w = String(word || '').toLowerCase().replace(/[^a-z-]/g, '');
+  if (w.length < 4 || /^(rate|ratio|share|percent|percentage|total|count|number|average|records?|rows?)$/.test(w)) return null;
+  const stem = (s: string) => s.toLowerCase().replace(/[^a-z]/g, '').replace(/(ation|ion|als?|ed|ing|es|s)$/, '');
+  const candidates = profile.columns.filter(
+    (c) => !c.isIdentifier && c.type !== 'numeric' && c.type !== 'date' && Array.isArray(c.categoryValues) && c.categoryValues.length > 0 && c.categoryValues.length <= 50
+  );
+  for (const c of candidates) {
+    const exact = c.categoryValues!.find((v) => String(v).toLowerCase() === w);
+    if (exact && String(exact).length >= 3) return { column: c.name, value: String(exact) };
+  }
+  const ws = stem(w);
+  if (ws.length < 5) return null;
+  for (const c of candidates) {
+    const v = c.categoryValues!.find((val) => {
+      const vs = stem(String(val));
+      return vs.length >= 5 && (vs === ws || vs.startsWith(ws) || ws.startsWith(vs));
+    });
+    if (v) return { column: c.name, value: String(v) };
+  }
+  return null;
+}
+
 export function extractRequestedMetrics(
   query: string,
   profile: DatasetProfile,
@@ -1045,6 +1076,67 @@ function extractRequestedMetricsDetailed(
           aggregation: 'count',
         });
         continue;
+      }
+    }
+
+    // GENERIC CATEGORY RATE: "<value> rate" / "percentage of <value>" for any low-cardinality column
+    // e.g. "approval rate" -> Claim Status = Approved, "rejection rate" -> Claim Status = Rejected
+    {
+      const rateMatch =
+        clause.match(/\b([a-z][a-z-]{2,})\s+(?:rate|percentage|ratio|share)\b/i) ||
+        clause.match(/\b(?:percentage|percent|share|proportion)\s+of\s+(?:\w+\s+){0,3}?(?:that\s+(?:were|are|was|is)\s+|which\s+(?:were|are)\s+)?([a-z][a-z-]{2,})\b/i);
+      if (rateMatch) {
+        const hit = findCategoryValueMatch(rateMatch[1], profile);
+        if (hit) {
+          const rw = String(rateMatch[1]);
+          const label = `${rw.charAt(0).toUpperCase()}${rw.slice(1).toLowerCase()} Rate`;
+          addMetric({
+            metric: label,
+            label,
+            operation: 'conditional_rate',
+            column: hit.column,
+            condition: hit.value,
+            negate: hasNegation,
+            aggregation: 'rate',
+          });
+          continue;
+        }
+      }
+    }
+
+    // GENERIC CONDITIONAL COUNT: "how many claims were approved" -> COUNT(Claim Status = Approved)
+    {
+      const cleanCount = clause.replace(/[?.!]/g, '').trim();
+      const countMatch = cleanCount.match(/^(?:how\s+many|count\s+of|number\s+of|total\s+number\s+of)\s+(.+)$/i);
+      if (countMatch) {
+        const words = countMatch[1].split(/\s+/).filter((w) => !/^(?:the|all|of|are|were|was|is|have|has|had|been|got|get|that|which|with|not|there)$/i.test(w));
+        let hit: { column: string; value: string } | null = null;
+        let nounWord = '';
+        for (const w of words) {
+          const h = findCategoryValueMatch(w, profile);
+          if (h && !hit) hit = h;
+          else if (!nounWord) nounWord = w;
+        }
+        if (hit) {
+          const noun = nounWord ? nounWord.charAt(0).toUpperCase() + nounWord.slice(1).toLowerCase() : 'Records';
+          const label = hasNegation ? `${noun} Not ${hit.value}` : `${hit.value} ${noun}`;
+          addMetric({
+            metric: label,
+            label,
+            operation: 'conditional_count',
+            column: hit.column,
+            condition: hit.value,
+            negate: hasNegation,
+            aggregation: 'count',
+          });
+          continue;
+        }
+        // A filter (e.g. "approved") was already extracted from this clause: plain filtered row count
+        if (hasFilters && words.length <= 3) {
+          const noun = words[0] ? words[0].charAt(0).toUpperCase() + words[0].slice(1).toLowerCase() : 'Records';
+          addMetric({ metric: `Total ${noun}`, label: `Total ${noun}`, operation: 'row_count', column: null, aggregation: 'count' });
+          continue;
+        }
       }
     }
 

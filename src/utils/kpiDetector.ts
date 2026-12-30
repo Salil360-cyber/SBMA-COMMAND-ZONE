@@ -121,13 +121,13 @@ export function detectKPIs(rows: Record<string, any>[], profile: DatasetProfile)
           id: 'kpi-hc-satisfaction',
           label: 'Patient Satisfaction',
           value: colProf.mean,
-          formattedValue: `${colProf.mean.toFixed(1)} / 10`,
+          formattedValue: `${colProf.mean.toFixed(1)} / ${(colProf.max ?? 10) <= 5 ? 5 : 10}`,
           category: 'Experience',
           type: 'number',
           description: `Mean rating across surveyed patients`,
           column: satCol,
           secondaryInfo: `${colProf.missingCount} survey respondents skipped`,
-          trend: colProf.mean >= 7 ? 'up' : 'down',
+          trend: colProf.mean >= ((colProf.max ?? 10) <= 5 ? 3.5 : 7) ? 'up' : 'down',
         });
       }
     } else {

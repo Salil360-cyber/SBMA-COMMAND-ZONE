@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Fixed (31 Dec 2026)
+- **Any-value conditional counts and rates**: questions like "How many claims were approved?", "How many pending claims?" or "What is the rejection rate?" now work on any uploaded dataset, by matching words to the distinct values of low-cardinality columns.
+- **Satisfaction KPI scale**: shows "/ 5" when scores are on a 1–5 scale (was always "/ 10").
+- **AI status badge**: shows "Temporarily Unavailable" when the AI server cannot be reached (it showed "Online" after a failed health check).
+
 ### Fixed (30 Dec 2026)
 - **Conditional counts**: questions such as "How many patients were admitted?" or "How many flights were cancelled?" now count only matching rows (e.g. 64 of 150, 139 of 8,000) instead of the total row count; negation ("not admitted") is supported.
 - **Example query**: "Compare all airlines by average delay" now maps "delay" to Delay Minutes and returns an airline breakdown.

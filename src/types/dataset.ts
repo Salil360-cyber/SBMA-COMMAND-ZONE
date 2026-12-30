@@ -22,6 +22,7 @@ export interface ColumnProfile {
   uniqueCount: number;
   uniquePct: number;
   sampleValues: (string | number | boolean)[];
+  categoryValues?: string[]; // all distinct values for low-cardinality columns (<= 50)
   // Numeric metrics
   min?: number;
   max?: number;
