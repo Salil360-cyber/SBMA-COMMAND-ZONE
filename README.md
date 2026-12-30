@@ -1,6 +1,8 @@
 # SBMA COMMAND ZONE
 ### AI-POWERED BUSINESS INTELLIGENCE COMMAND CENTER
 
+**Live demo:** [salil360-cyber.github.io/sbma](https://salil360-cyber.github.io/sbma)
+
 > **How this was built:** with AI assistance. AI tools (such as Claude, ChatGPT or Gemini) helped with the code, formulas, data and documentation. Author: Salil Gokhale.
 
 SBMA COMMAND ZONE is an enterprise-grade business intelligence platform that combines an in-memory deterministic analytics engine with Gemini-powered contextual interpretation. 
