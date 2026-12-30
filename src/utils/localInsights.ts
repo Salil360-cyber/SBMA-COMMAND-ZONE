@@ -79,7 +79,19 @@ export function generateDeterministicInsights(
     const dateCol = profile.dateCols[0];
     const numCol = validMetrics[0];
 
-    const timeAgg = aggregateData(rows, dateCol, numCol || undefined, numCol ? 'avg' : 'count', 12, 'asc');
+    // Monthly record volume (same basis as the dashboard "Volume Over Time" chart)
+    const monthCounts = new Map<string, number>();
+    for (const r of rows) {
+      const raw = r[dateCol];
+      if (raw === null || raw === undefined || raw === '') continue;
+      const d = new Date(raw);
+      if (isNaN(d.getTime())) continue;
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      monthCounts.set(key, (monthCounts.get(key) || 0) + 1);
+    }
+    const timeAgg = Array.from(monthCounts.entries())
+      .sort((x, y) => x[0].localeCompare(y[0]))
+      .map(([label, value]) => ({ label, value }));
     if (timeAgg.length >= 3) {
       const firstVal = timeAgg[0].value;
       const lastVal = timeAgg[timeAgg.length - 1].value;
@@ -92,13 +104,13 @@ export function generateDeterministicInsights(
 
       if (domain === 'healthcare') {
         title = `${isPositive ? 'Increasing' : 'Decreasing'} Patient Intake Over Time`;
-        explanation = `Patient volume recorded along ${dateCol} shifted from ${firstVal.toLocaleString()} in ${timeAgg[0].label} to ${lastVal.toLocaleString()} in ${timeAgg[timeAgg.length - 1].label} (net ${Math.abs(changePct).toFixed(1)}% ${isPositive ? 'rise' : 'decline'}).`;
+        explanation = `Monthly patient volume (by ${dateCol}) moved from ${firstVal.toLocaleString()} in ${timeAgg[0].label} to ${lastVal.toLocaleString()} in ${timeAgg[timeAgg.length - 1].label} (net ${Math.abs(changePct).toFixed(1)}% ${isPositive ? 'rise' : 'decline'}).`;
         recommendation = isPositive
           ? 'Prepare emergency department surge capacity for seasonal patient influx.'
           : 'Monitor department utilization rates during volume troughs.';
       } else {
         title = `${isPositive ? 'Upward' : 'Downward'} Trajectory Across ${dateCol}`;
-        explanation = `Recorded metric moved from ${firstVal.toLocaleString()} in ${timeAgg[0].label} to ${lastVal.toLocaleString()} in ${timeAgg[timeAgg.length - 1].label}, representing a net ${Math.abs(changePct).toFixed(1)}% shift.`;
+        explanation = `Monthly record volume (by ${dateCol}) moved from ${firstVal.toLocaleString()} in ${timeAgg[0].label} to ${lastVal.toLocaleString()} in ${timeAgg[timeAgg.length - 1].label}, representing a net ${Math.abs(changePct).toFixed(1)}% shift.`;
         recommendation = isPositive
           ? 'Analyze drivers behind peak intervals to sustain positive velocity.'
           : 'Investigate operational bottlenecks during interval contractions.';
@@ -110,9 +122,9 @@ export function generateDeterministicInsights(
         title,
         explanation,
         supportingMetric: `Net Delta: ${changePct > 0 ? '+' : ''}${changePct.toFixed(1)}% across ${timeAgg.length} intervals`,
-        calculationBasis: `Aggregated values mapped chronologically across ${dateCol}`,
+        calculationBasis: `COUNT(*) per month of ${dateCol}, first vs last month`,
         recommendation,
-        fieldsUsed: numCol ? [dateCol, numCol] : [dateCol],
+        fieldsUsed: [dateCol],
         whyItMatters: 'Chronological trend identification allows proactive scheduling and capacity adjustments.',
         impact: 'high',
       });

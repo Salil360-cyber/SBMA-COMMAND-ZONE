@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Fixed (31 Dec 2026)
 - **Any-value conditional counts and rates**: questions like "How many claims were approved?", "How many pending claims?" or "What is the rejection rate?" now work on any uploaded dataset, by matching words to the distinct values of low-cardinality columns.
 - **Satisfaction KPI scale**: shows "/ 5" when scores are on a 1–5 scale (was always "/ 10").
+- **Trend insight**: now uses monthly record volume (the same basis as the Volume Over Time chart); it previously averaged the first numeric column per day and could report the wrong direction.
 - **AI status badge**: shows "Temporarily Unavailable" when the AI server cannot be reached (it showed "Online" after a failed health check).
 
 ### Fixed (30 Dec 2026)
